@@ -5,7 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 
-async function bootstrap() {
+async function crearApp() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
 
@@ -49,8 +49,19 @@ async function bootstrap() {
       SwaggerModule.createDocument(app, doc),
     );
   }
-
-  app.enableShutdownHooks();
-  await app.listen(config.get<number>('PORT', 3000));
+  return { app, puerto: config.get<number>('PORT', 3000) };
 }
-await bootstrap();
+
+const { app, puerto } = await crearApp();
+
+if (process.env.VERCEL) {
+  // En Vercel no se llama a listen(): su cargador lo reemplaza por uno que nunca
+  // termina. Se inicializa la app (módulos y conexión a la base) y se entrega el
+  // manejador HTTP de Express como exportación por defecto.
+  await app.init();
+} else {
+  app.enableShutdownHooks();
+  await app.listen(puerto);
+}
+
+export default app.getHttpAdapter().getInstance();
