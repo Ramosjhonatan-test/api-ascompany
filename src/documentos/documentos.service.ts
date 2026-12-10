@@ -10,7 +10,8 @@ import { contexto } from '../comun/contexto.js';
 import type { TipoDocumento } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
-  Almacen,
+  type Almacen,
+  crearAlmacen,
   detectarFormato,
   limpiarNombre,
   TAMANO_MAXIMO,
@@ -42,7 +43,7 @@ export class DocumentosService {
     private readonly bitacora: BitacoraService,
     config: ConfigService,
   ) {
-    this.almacen = new Almacen(
+    this.almacen = crearAlmacen(
       config.get<string>('DIRECTORIO_DOCUMENTOS', 'almacen/documentos'),
     );
   }
@@ -121,7 +122,7 @@ export class DocumentosService {
     if (!archivo?.buffer?.length)
       throw new BadRequestException('Adjunte un archivo');
     if (archivo.size > TAMANO_MAXIMO)
-      throw new BadRequestException('El archivo supera los 10 MB');
+      throw new BadRequestException('El archivo supera los 4 MB');
     const formato = detectarFormato(archivo.buffer);
     if (!formato)
       throw new BadRequestException(
@@ -132,6 +133,7 @@ export class DocumentosService {
       `${persona}s/${id}`,
       archivo.buffer,
       formato.ext,
+      formato.mime,
     );
     try {
       const d = await this.prisma.documento.create({

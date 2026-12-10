@@ -10,11 +10,20 @@ async function bootstrap() {
   const config = app.get(ConfigService);
 
   app.setGlobalPrefix('api');
-  // Detrás de un proxy (Nginx) para obtener la IP real del cliente en la bitácora
+  // Detrás de un proxy (Nginx, Vercel) para obtener la IP real del cliente en la bitácora.
+  // TRUST_PROXY: "true" (Vercel), un número de saltos, o redes ("loopback,uniquelocal").
+  const confianza = config.get<string>('TRUST_PROXY', 'loopback');
   app
     .getHttpAdapter()
     .getInstance()
-    .set('trust proxy', config.get('TRUST_PROXY', 'loopback'));
+    .set(
+      'trust proxy',
+      confianza === 'true'
+        ? true
+        : /^\d+$/.test(confianza)
+          ? Number(confianza)
+          : confianza,
+    );
   app.use(helmet()); // cabeceras de seguridad (OWASP A02)
   app.enableCors({
     origin: config.get<string>('CORS_ORIGIN', 'http://localhost:5173'),
