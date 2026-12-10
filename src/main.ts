@@ -25,8 +25,13 @@ async function crearApp() {
           : confianza,
     );
   app.use(helmet()); // cabeceras de seguridad (OWASP A02)
+  // Una o varias direcciones del frontend separadas por coma (Vercel da más de un dominio)
   app.enableCors({
-    origin: config.get<string>('CORS_ORIGIN', 'http://localhost:5173'),
+    origin: config
+      .get<string>('CORS_ORIGIN', 'http://localhost:5173')
+      .split(',')
+      .map((o) => o.trim().replace(/\/$/, ''))
+      .filter(Boolean),
     credentials: true,
   });
   // Valida los DTO y descarta campos no declarados (OWASP A06)
