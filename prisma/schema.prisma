@@ -1,0 +1,513 @@
+// Esquema de base de datos — Sistema web de control financiero ASCOMPANY S.R.L.
+// Montos: Decimal(14,2). Tasas: Decimal(9,6) expresadas como fracción (0.03 = 3 %).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enumeraciones ─────────────────────────────
+
+/// Requisitos documentales escaneados (fotocopias en PDF o imagen)
+enum TipoDocumento {
+  CARNET // fotocopia del carnet de identidad
+  FACTURA_LUZ
+  FACTURA_AGUA
+  CROQUIS_DOMICILIO
+  CROQUIS_NEGOCIO
+  PATENTE_PUESTO
+  RESPALDO_DEUDAS // respaldo de otras deudas
+  TITULO_PROPIEDAD // título de propiedad de inmueble o vehículo
+  OTRO
+}
+
+enum Frecuencia {
+  DIARIA
+  SEMANAL
+  QUINCENAL
+  MENSUAL
+  BIMESTRAL
+  TRIMESTRAL
+  CUATRIMESTRAL
+  SEMESTRAL
+  ANUAL
+}
+
+/// FRANCES = cuota constante, ALEMAN = cuota decreciente, CRECIENTE = amortización creciente
+enum SistemaAmortizacion {
+  FRANCES
+  ALEMAN
+  CRECIENTE
+}
+
+enum EstadoPrestamo {
+  SOLICITADO
+  APROBADO
+  RECHAZADO
+  VIGENTE // desembolsado y en curso de pago
+  CANCELADO // pagado por completo
+  REPROGRAMADO
+  CASTIGADO
+  ANULADO
+}
+
+enum EstadoCuota {
+  PENDIENTE
+  PARCIAL
+  PAGADA
+  REPROGRAMADA
+}
+
+enum MetodoPago {
+  EFECTIVO
+  TRANSFERENCIA
+  QR
+  DEPOSITO
+}
+
+enum TipoGestion {
+  LLAMADA
+  MENSAJE
+  VISITA
+  NOTIFICACION
+  ACUERDO_PAGO
+  PROCESO_JUDICIAL
+}
+
+enum ResultadoGestion {
+  CONTACTADO
+  NO_CONTACTADO
+  PROMESA_PAGO
+  PAGO_REALIZADO
+  RENUENTE
+  OTRO
+}
+
+// ───────────────────────── Seguridad y auditoría ─────────────────────────
+
+model Rol {
+  id          Int          @id @default(autoincrement())
+  codigo      String       @unique @db.VarChar(40)
+  nombre      String       @db.VarChar(80)
+  descripcion String?      @db.VarChar(255)
+  activo      Boolean      @default(true)
+  permisos    RolPermiso[]
+  usuarios    Usuario[]
+
+  @@map("roles")
+}
+
+model Permiso {
+  id          Int          @id @default(autoincrement())
+  codigo      String       @unique @db.VarChar(60) // ej. "prestamos.crear"
+  modulo      String       @db.VarChar(40)
+  descripcion String?      @db.VarChar(255)
+  roles       RolPermiso[]
+
+  @@map("permisos")
+}
+
+model RolPermiso {
+  rolId     Int     @map("rol_id")
+  permisoId Int     @map("permiso_id")
+  rol       Rol     @relation(fields: [rolId], references: [id], onDelete: Cascade)
+  permiso   Permiso @relation(fields: [permisoId], references: [id], onDelete: Cascade)
+
+  @@id([rolId, permisoId])
+  @@map("roles_permisos")
+}
+
+model Usuario {
+  id                  Int       @id @default(autoincrement())
+  username            String    @unique @db.VarChar(40)
+  passwordHash        String    @map("password_hash") @db.VarChar(255)
+  nombres             String    @db.VarChar(80)
+  apellidos           String    @db.VarChar(80)
+  ci                  String?   @unique @db.VarChar(20)
+  email               String?   @unique @db.VarChar(120)
+  telefono            String?   @db.VarChar(20)
+  rolId               Int       @map("rol_id")
+  rol                 Rol       @relation(fields: [rolId], references: [id])
+  activo              Boolean   @default(true)
+  debeCambiarPassword Boolean   @default(true) @map("debe_cambiar_password")
+  intentosFallidos    Int       @default(0) @map("intentos_fallidos")
+  bloqueadoHasta      DateTime? @map("bloqueado_hasta") @db.Timestamptz(3)
+  ultimoAcceso        DateTime? @map("ultimo_acceso") @db.Timestamptz(3)
+  creadoEn            DateTime  @default(now()) @map("creado_en") @db.Timestamptz(3)
+  actualizadoEn       DateTime  @updatedAt @map("actualizado_en") @db.Timestamptz(3)
+
+  bitacora            Bitacora[]
+  clientesRegistrados Cliente[]              @relation("ClienteRegistradoPor")
+  evaluaciones        EvaluacionCrediticia[]
+  prestamosAsesor     Prestamo[]             @relation("PrestamoAsesor")
+  prestamosAprobados  Prestamo[]             @relation("PrestamoAprobadoPor")
+  pagosRegistrados    Pago[]                 @relation("PagoRegistradoPor")
+  pagosAnulados       Pago[]                 @relation("PagoAnuladoPor")
+  gestiones           GestionCobranza[]
+  documentosSubidos   Documento[]
+
+  @@map("usuarios")
+}
+
+/// Registro de operaciones (ISO/IEC 27002 control 8.15; OWASP A09)
+model Bitacora {
+  id        BigInt   @id @default(autoincrement())
+  usuarioId Int?     @map("usuario_id")
+  usuario   Usuario? @relation(fields: [usuarioId], references: [id])
+  accion    String   @db.VarChar(40) // CREAR, ACTUALIZAR, ELIMINAR, LOGIN, LOGIN_FALLIDO, CONSULTA_CLIENTE...
+  entidad   String   @db.VarChar(40)
+  entidadId String?  @map("entidad_id") @db.VarChar(40)
+  detalle   Json?
+  ip        String?  @db.VarChar(64)
+  userAgent String?  @map("user_agent") @db.VarChar(255)
+  fecha     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([entidad, entidadId])
+  @@index([usuarioId, fecha])
+  @@index([fecha])
+  @@map("bitacora")
+}
+
+// ───────────────────────── Clientes y garantes ─────────────────────────
+
+model Cliente {
+  id                 Int      @id @default(autoincrement())
+  ci                 String   @db.VarChar(20)
+  complemento        String   @default("") @db.VarChar(5)
+  expedido           String?  @db.VarChar(5)
+  nombres            String   @db.VarChar(80)
+  apellidoPaterno    String?  @map("apellido_paterno") @db.VarChar(60)
+  apellidoMaterno    String?  @map("apellido_materno") @db.VarChar(60)
+  fechaNacimiento    DateTime @map("fecha_nacimiento") @db.Date
+  sexo               String?  @db.VarChar(1)
+  estadoCivil        String?  @map("estado_civil") @db.VarChar(20)
+  celular            String?  @db.VarChar(20)
+  telefono           String?  @db.VarChar(20)
+  email              String?  @db.VarChar(120)
+  direccion          String?  @db.VarChar(255)
+  zona               String?  @db.VarChar(80)
+  actividadEconomica String?  @map("actividad_economica") @db.VarChar(120)
+  direccionNegocio   String?  @map("direccion_negocio") @db.VarChar(255)
+  /// Ubicación elegida en el mapa satelital (grados decimales WGS84)
+  latitud            Decimal? @db.Decimal(9, 6)
+  longitud           Decimal? @db.Decimal(9, 6)
+  latitudNegocio     Decimal? @map("latitud_negocio") @db.Decimal(9, 6)
+  longitudNegocio    Decimal? @map("longitud_negocio") @db.Decimal(9, 6)
+  referencia         String?  @db.VarChar(255)
+  observaciones      String?
+  activo             Boolean  @default(true)
+  registradoPorId    Int?     @map("registrado_por_id")
+  registradoPor      Usuario? @relation("ClienteRegistradoPor", fields: [registradoPorId], references: [id])
+  creadoEn           DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
+  actualizadoEn      DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(3)
+
+  prestamos    Prestamo[]
+  evaluaciones EvaluacionCrediticia[]
+  documentos   Documento[]
+
+  @@unique([ci, complemento])
+  @@index([apellidoPaterno, nombres])
+  @@map("clientes")
+}
+
+model Garante {
+  id              Int       @id @default(autoincrement())
+  ci              String    @db.VarChar(20)
+  complemento     String    @default("") @db.VarChar(5)
+  expedido        String?   @db.VarChar(5)
+  nombres         String    @db.VarChar(80)
+  apellidoPaterno String?   @map("apellido_paterno") @db.VarChar(60)
+  apellidoMaterno String?   @map("apellido_materno") @db.VarChar(60)
+  fechaNacimiento DateTime? @map("fecha_nacimiento") @db.Date
+  celular         String?   @db.VarChar(20)
+  telefono        String?   @db.VarChar(20)
+  direccion       String?   @db.VarChar(255)
+  latitud         Decimal?  @db.Decimal(9, 6)
+  longitud        Decimal?  @db.Decimal(9, 6)
+  ocupacion       String?   @db.VarChar(120)
+  ingresoMensual  Decimal?  @map("ingreso_mensual") @db.Decimal(14, 2)
+  observaciones   String?
+  activo          Boolean   @default(true)
+  creadoEn        DateTime  @default(now()) @map("creado_en") @db.Timestamptz(3)
+  actualizadoEn   DateTime  @updatedAt @map("actualizado_en") @db.Timestamptz(3)
+
+  prestamos  PrestamoGarante[]
+  documentos Documento[]
+
+  @@unique([ci, complemento])
+  @@map("garantes")
+}
+
+/// Documento escaneado del expediente de un cliente o de un garante (uno de los dos).
+/// El archivo se guarda en disco (DIRECTORIO_DOCUMENTOS) con un nombre aleatorio; aquí solo sus datos.
+model Documento {
+  id             Int           @id @default(autoincrement())
+  clienteId      Int?          @map("cliente_id")
+  cliente        Cliente?      @relation(fields: [clienteId], references: [id])
+  garanteId      Int?          @map("garante_id")
+  garante        Garante?      @relation(fields: [garanteId], references: [id])
+  tipo           TipoDocumento
+  nombreOriginal String        @map("nombre_original") @db.VarChar(255)
+  archivo        String        @unique @db.VarChar(120) // ruta relativa dentro del almacén
+  mimeType       String        @map("mime_type") @db.VarChar(60)
+  tamano         Int // bytes
+  sha256         String        @db.VarChar(64) // integridad del archivo
+  observacion    String?       @db.VarChar(255)
+  subidoPorId    Int?          @map("subido_por_id")
+  subidoPor      Usuario?      @relation(fields: [subidoPorId], references: [id])
+  creadoEn       DateTime      @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  @@index([clienteId, tipo])
+  @@index([garanteId, tipo])
+  @@map("documentos")
+}
+
+/// Evaluación socioeconómica: capacidad de pago = saldo disponible × (1 − margen de seguridad)
+model EvaluacionCrediticia {
+  id               Int      @id @default(autoincrement())
+  clienteId        Int      @map("cliente_id")
+  cliente          Cliente  @relation(fields: [clienteId], references: [id])
+  fecha            DateTime @default(now()) @db.Timestamptz(3)
+  ventasMensuales  Decimal  @map("ventas_mensuales") @db.Decimal(14, 2)
+  costoVentas      Decimal  @map("costo_ventas") @db.Decimal(14, 2)
+  gastosOperativos Decimal  @map("gastos_operativos") @db.Decimal(14, 2)
+  gastosFamiliares Decimal  @map("gastos_familiares") @db.Decimal(14, 2)
+  otrosIngresos    Decimal  @default(0) @map("otros_ingresos") @db.Decimal(14, 2)
+  otrasDeudas      Decimal  @default(0) @map("otras_deudas") @db.Decimal(14, 2)
+  saldoDisponible  Decimal  @map("saldo_disponible") @db.Decimal(14, 2)
+  margenSeguridad  Decimal  @default(0.20) @map("margen_seguridad") @db.Decimal(5, 4)
+  capacidadPago    Decimal  @map("capacidad_pago") @db.Decimal(14, 2)
+  observaciones    String?
+  evaluadoPorId    Int      @map("evaluado_por_id")
+  evaluadoPor      Usuario  @relation(fields: [evaluadoPorId], references: [id])
+
+  prestamos Prestamo[]
+
+  @@index([clienteId])
+  @@map("evaluaciones_crediticias")
+}
+
+// ───────────────────────────── Préstamos ─────────────────────────────
+
+/// Productos: préstamo personal, para comerciantes, microcrédito
+model Producto {
+  id                 Int                 @id @default(autoincrement())
+  codigo             String              @unique @db.VarChar(10) // sufijo del N° de crédito (PE, CO, MC)
+  nombre             String              @db.VarChar(80)
+  descripcion        String?             @db.VarChar(255)
+  montoMinimo        Decimal?            @map("monto_minimo") @db.Decimal(14, 2)
+  montoMaximo        Decimal?            @map("monto_maximo") @db.Decimal(14, 2)
+  plazoMinimo        Int?                @map("plazo_minimo")
+  plazoMaximo        Int?                @map("plazo_maximo")
+  tasaMensualDefecto Decimal?            @map("tasa_mensual_defecto") @db.Decimal(9, 6)
+  sistemaDefecto     SistemaAmortizacion @default(FRANCES) @map("sistema_defecto")
+  activo             Boolean             @default(true)
+
+  prestamos Prestamo[]
+
+  @@map("productos")
+}
+
+model Prestamo {
+  id               Int                   @id @default(autoincrement())
+  numero           String                @unique @db.VarChar(30) // AAAAMMDD-NN-XX
+  clienteId        Int                   @map("cliente_id")
+  cliente          Cliente               @relation(fields: [clienteId], references: [id])
+  productoId       Int                   @map("producto_id")
+  producto         Producto              @relation(fields: [productoId], references: [id])
+  evaluacionId     Int?                  @map("evaluacion_id")
+  evaluacion       EvaluacionCrediticia? @relation(fields: [evaluacionId], references: [id])
+  asesorId         Int                   @map("asesor_id")
+  asesor           Usuario               @relation("PrestamoAsesor", fields: [asesorId], references: [id])
+  aprobadoPorId    Int?                  @map("aprobado_por_id")
+  aprobadoPor      Usuario?              @relation("PrestamoAprobadoPor", fields: [aprobadoPorId], references: [id])
+  prestamoOrigenId Int?                  @map("prestamo_origen_id") // reprogramación
+  prestamoOrigen   Prestamo?             @relation("Reprogramacion", fields: [prestamoOrigenId], references: [id])
+  reprogramaciones Prestamo[]            @relation("Reprogramacion")
+
+  monto          Decimal             @db.Decimal(14, 2)
+  tasaMensual    Decimal             @map("tasa_mensual") @db.Decimal(9, 6) // TEM
+  tasaAdicional  Decimal             @default(0) @map("tasa_adicional") @db.Decimal(9, 6) // por periodo
+  costoFijoTotal Decimal             @default(0) @map("costo_fijo_total") @db.Decimal(14, 2)
+  frecuencia     Frecuencia
+  numeroCuotas   Int                 @map("numero_cuotas")
+  sistema        SistemaAmortizacion
+  destino        String?             @db.VarChar(255)
+
+  fechaSolicitud    DateTime  @default(now()) @map("fecha_solicitud") @db.Timestamptz(3)
+  fechaAprobacion   DateTime? @map("fecha_aprobacion") @db.Timestamptz(3)
+  fechaDesembolso   DateTime? @map("fecha_desembolso") @db.Date
+  fechaPrimeraCuota DateTime? @map("fecha_primera_cuota") @db.Date
+
+  totalInteres Decimal @default(0) @map("total_interes") @db.Decimal(14, 2)
+  totalCostos  Decimal @default(0) @map("total_costos") @db.Decimal(14, 2)
+  totalPagar   Decimal @default(0) @map("total_pagar") @db.Decimal(14, 2)
+  saldoCapital Decimal @default(0) @map("saldo_capital") @db.Decimal(14, 2)
+
+  numeroReprogramaciones Int            @default(0) @map("numero_reprogramaciones")
+  estado                 EstadoPrestamo @default(SOLICITADO)
+  observaciones          String?
+  creadoEn               DateTime       @default(now()) @map("creado_en") @db.Timestamptz(3)
+  actualizadoEn          DateTime       @updatedAt @map("actualizado_en") @db.Timestamptz(3)
+
+  garantes  PrestamoGarante[]
+  cuotas    Cuota[]
+  pagos     Pago[]
+  gestiones GestionCobranza[]
+
+  @@index([clienteId])
+  @@index([estado])
+  @@index([asesorId])
+  @@map("prestamos")
+}
+
+model PrestamoGarante {
+  prestamoId Int      @map("prestamo_id")
+  garanteId  Int      @map("garante_id")
+  relacion   String?  @db.VarChar(60) // parentesco o vínculo con el deudor
+  prestamo   Prestamo @relation(fields: [prestamoId], references: [id], onDelete: Cascade)
+  garante    Garante  @relation(fields: [garanteId], references: [id])
+
+  @@id([prestamoId, garanteId])
+  @@map("prestamos_garantes")
+}
+
+model Cuota {
+  id               Int      @id @default(autoincrement())
+  prestamoId       Int      @map("prestamo_id")
+  prestamo         Prestamo @relation(fields: [prestamoId], references: [id], onDelete: Cascade)
+  numero           Int
+  fechaVencimiento DateTime @map("fecha_vencimiento") @db.Date
+  capital          Decimal  @db.Decimal(14, 2)
+  interes          Decimal  @db.Decimal(14, 2)
+  costoAdicional   Decimal  @map("costo_adicional") @db.Decimal(14, 2)
+  total            Decimal  @db.Decimal(14, 2)
+  saldoCapital     Decimal  @map("saldo_capital") @db.Decimal(14, 2) // saldo después de pagar esta cuota
+
+  capitalPagado  Decimal     @default(0) @map("capital_pagado") @db.Decimal(14, 2)
+  interesPagado  Decimal     @default(0) @map("interes_pagado") @db.Decimal(14, 2)
+  costoPagado    Decimal     @default(0) @map("costo_pagado") @db.Decimal(14, 2)
+  moraPagada     Decimal     @default(0) @map("mora_pagada") @db.Decimal(14, 2)
+  fechaPagoTotal DateTime?   @map("fecha_pago_total") @db.Date
+  estado         EstadoCuota @default(PENDIENTE)
+
+  detallesPago PagoDetalle[]
+  gestiones    GestionCobranza[]
+
+  @@unique([prestamoId, numero])
+  @@index([fechaVencimiento, estado])
+  @@map("cuotas")
+}
+
+// ──────────────────────────── Pagos y cobranza ────────────────────────────
+
+model Pago {
+  id              Int        @id @default(autoincrement())
+  numeroRecibo    String     @unique @map("numero_recibo") @db.VarChar(30)
+  prestamoId      Int        @map("prestamo_id")
+  prestamo        Prestamo   @relation(fields: [prestamoId], references: [id])
+  fecha           DateTime   @db.Date
+  montoTotal      Decimal    @map("monto_total") @db.Decimal(14, 2)
+  aplicadoMora    Decimal    @default(0) @map("aplicado_mora") @db.Decimal(14, 2)
+  aplicadoInteres Decimal    @default(0) @map("aplicado_interes") @db.Decimal(14, 2)
+  aplicadoCosto   Decimal    @default(0) @map("aplicado_costo") @db.Decimal(14, 2)
+  aplicadoCapital Decimal    @default(0) @map("aplicado_capital") @db.Decimal(14, 2)
+  metodo          MetodoPago @default(EFECTIVO)
+  referencia      String?    @db.VarChar(80)
+  observaciones   String?
+  registradoPorId Int        @map("registrado_por_id")
+  registradoPor   Usuario    @relation("PagoRegistradoPor", fields: [registradoPorId], references: [id])
+  anulado         Boolean    @default(false)
+  anuladoPorId    Int?       @map("anulado_por_id")
+  anuladoPor      Usuario?   @relation("PagoAnuladoPor", fields: [anuladoPorId], references: [id])
+  motivoAnulacion String?    @map("motivo_anulacion") @db.VarChar(255)
+  creadoEn        DateTime   @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  detalles PagoDetalle[]
+
+  @@index([prestamoId, fecha])
+  @@index([fecha])
+  @@map("pagos")
+}
+
+/// Cómo se repartió un pago entre las cuotas (prelación: mora → interés → costos → capital)
+model PagoDetalle {
+  id      Int     @id @default(autoincrement())
+  pagoId  Int     @map("pago_id")
+  pago    Pago    @relation(fields: [pagoId], references: [id], onDelete: Cascade)
+  cuotaId Int     @map("cuota_id")
+  cuota   Cuota   @relation(fields: [cuotaId], references: [id])
+  mora    Decimal @default(0) @db.Decimal(14, 2)
+  interes Decimal @default(0) @db.Decimal(14, 2)
+  costo   Decimal @default(0) @db.Decimal(14, 2)
+  capital Decimal @default(0) @db.Decimal(14, 2)
+
+  @@index([cuotaId])
+  @@map("pagos_detalle")
+}
+
+model GestionCobranza {
+  id              Int              @id @default(autoincrement())
+  prestamoId      Int              @map("prestamo_id")
+  prestamo        Prestamo         @relation(fields: [prestamoId], references: [id])
+  cuotaId         Int?             @map("cuota_id")
+  cuota           Cuota?           @relation(fields: [cuotaId], references: [id])
+  usuarioId       Int              @map("usuario_id")
+  usuario         Usuario          @relation(fields: [usuarioId], references: [id])
+  fecha           DateTime         @default(now()) @db.Timestamptz(3)
+  tipo            TipoGestion
+  resultado       ResultadoGestion
+  fechaCompromiso DateTime?        @map("fecha_compromiso") @db.Date
+  montoCompromiso Decimal?         @map("monto_compromiso") @db.Decimal(14, 2)
+  observaciones   String?
+
+  @@index([prestamoId, fecha])
+  @@map("gestiones_cobranza")
+}
+
+// ─────────────────────────── Parámetros del negocio ───────────────────────────
+
+model Feriado {
+  id          Int      @id @default(autoincrement())
+  fecha       DateTime @unique @db.Date
+  descripcion String   @db.VarChar(120)
+
+  @@map("feriados")
+}
+
+/// Tramos del interés penal por mora: tasa anual aplicada según días de atraso
+model TramoMora {
+  id        Int     @id @default(autoincrement())
+  diasDesde Int     @map("dias_desde")
+  diasHasta Int?    @map("dias_hasta") // null = sin límite
+  tasaAnual Decimal @map("tasa_anual") @db.Decimal(9, 6)
+  activo    Boolean @default(true)
+
+  @@map("tramos_mora")
+}
+
+/// Clasificación de cartera por días de atraso (vigente, vencida, ejecución, castigo)
+model CategoriaCartera {
+  id        Int    @id @default(autoincrement())
+  codigo    String @unique @db.VarChar(20)
+  nombre    String @db.VarChar(40)
+  diasDesde Int    @map("dias_desde")
+  diasHasta Int?   @map("dias_hasta")
+  orden     Int
+
+  @@map("categorias_cartera")
+}
+
+/// Parámetros generales (clave/valor), ej. margen_seguridad = 0.20
+model Parametro {
+  clave       String  @id @db.VarChar(60)
+  valor       String  @db.VarChar(255)
+  descripcion String? @db.VarChar(255)
+
+  @@map("parametros")
+}
