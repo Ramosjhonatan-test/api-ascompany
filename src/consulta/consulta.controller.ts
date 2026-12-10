@@ -8,7 +8,7 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
+import { Limite } from '../comun/limite.js';
 import { Transform } from 'class-transformer';
 import { IsDateString, IsString, Matches } from 'class-validator';
 import { BitacoraService } from '../bitacora/bitacora.service.js';
@@ -128,7 +128,7 @@ export class ConsultaService {
 @Controller('consulta')
 @Publico()
 // Máximo 10 consultas cada 10 minutos por IP: evita probar CIs de forma masiva (OWASP A07)
-@Throttle({ default: { limit: 10, ttl: 600_000 } })
+@Limite({ limite: 10, ventana: 600_000 })
 export class ConsultaController {
   constructor(
     private readonly consulta: ConsultaService,

@@ -5,13 +5,13 @@ import {
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module.js';
 import { BitacoraModule } from './bitacora/bitacora.module.js';
 import { ClientesModule } from './clientes/clientes.module.js';
 import { CobranzaModule } from './cobranza/cobranza.module.js';
 import { ContextoMiddleware } from './comun/contexto.js';
 import { FiltroErrores } from './comun/filtro-errores.js';
+import { LimiteGuard } from './comun/limite.js';
 import { AutenticacionGuard, PermisosGuard } from './comun/guards.js';
 import { ConfiguracionModule } from './configuracion/configuracion.module.js';
 import { ConsultaModule } from './consulta/consulta.module.js';
@@ -27,8 +27,6 @@ import { UsuariosModule } from './usuarios/usuarios.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    // Límite general de solicitudes por IP; login y consulta pública tienen límites más estrictos.
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
     PrismaModule,
     BitacoraModule,
     AuthModule,
@@ -45,8 +43,9 @@ import { UsuariosModule } from './usuarios/usuarios.module.js';
   ],
   controllers: [SaludController],
   providers: [
+    // Límite general por IP (login y consulta pública tienen límites más estrictos, ver comun/limite.ts).
     // Orden: límite de solicitudes → autenticación → permisos
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: LimiteGuard },
     { provide: APP_GUARD, useClass: AutenticacionGuard },
     { provide: APP_GUARD, useClass: PermisosGuard },
     { provide: APP_FILTER, useClass: FiltroErrores },

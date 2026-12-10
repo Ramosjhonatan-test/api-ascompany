@@ -1,6 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
+import { Limite } from '../comun/limite.js';
 import { Transform, Type } from 'class-transformer';
 import {
   IsLatitude,
@@ -34,7 +34,7 @@ class BusquedaDto {
 @Controller('geocodificacion')
 @Permisos('clientes.gestionar')
 // Un servicio externo: se limita por usuario además de la cola de 1 consulta por segundo
-@Throttle({ default: { ttl: 60_000, limit: 40 } })
+@Limite({ limite: 40, ventana: 60_000 })
 export class GeocodificacionController {
   constructor(private readonly geo: GeocodificacionService) {}
 

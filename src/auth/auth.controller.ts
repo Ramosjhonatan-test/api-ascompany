@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
+import { Limite } from '../comun/limite.js';
 import { IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import type { UsuarioSesion } from '../comun/contexto.js';
 import {
@@ -32,7 +32,7 @@ export class AuthController {
   @Post('login')
   @Publico()
   @HttpCode(200)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Limite({ limite: 5, ventana: 60_000 })
   login(@Body() dto: LoginDto) {
     return this.auth.login(dto.username.trim(), dto.password);
   }
@@ -48,7 +48,7 @@ export class AuthController {
   @ApiBearerAuth()
   @HttpCode(200)
   @PermitirSinCambioPassword()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Limite({ limite: 5, ventana: 60_000 })
   cambiarPassword(
     @UsuarioActual() u: UsuarioSesion,
     @Body() dto: CambiarPasswordDto,
